@@ -28,7 +28,8 @@ import {
   Search,
   FileText,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Database
 } from 'lucide-react';
 
 export default function Projects() {
@@ -57,6 +58,15 @@ export default function Projects() {
   const [expandedLogId, setExpandedLogId] = useState(null);
   const [exportingAudit, setExportingAudit] = useState(null);
   const [auditError, setAuditError] = useState(null);
+
+  // Telemetry Retention & Purge Modal State
+  const [retentionModalProject, setRetentionModalProject] = useState(null);
+  const [retentionPolicy, setRetentionPolicy] = useState(null);
+  const [retentionLoading, setRetentionLoading] = useState(false);
+  const [customRetentionInput, setCustomRetentionInput] = useState('');
+  const [savingRetention, setSavingRetention] = useState(false);
+  const [purgingProject, setPurgingProject] = useState(false);
+  const [retentionFeedback, setRetentionFeedback] = useState(null);
 
   // Create Project State
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -355,6 +365,83 @@ export default function Projects() {
     }
   };
 
+  // Telemetry Retention & Purge Handlers
+  const openRetentionModal = async (project) => {
+    setRetentionModalProject(project);
+    setRetentionPolicy(null);
+    setRetentionFeedback(null);
+    setRetentionLoading(true);
+    try {
+      const res = await api.get(`/projects/${project.id}/retention`);
+      const policy = res.data?.policy || null;
+      setRetentionPolicy(policy);
+      setCustomRetentionInput(policy?.customDays ? String(policy.customDays) : '');
+    } catch (err) {
+      setRetentionFeedback({ type: 'error', message: err.message || 'Failed to load retention policy' });
+    } finally {
+      setRetentionLoading(false);
+    }
+  };
+
+  const handleSaveRetention = async (e) => {
+    e.preventDefault();
+    if (!retentionModalProject) return;
+    setSavingRetention(true);
+    setRetentionFeedback(null);
+    try {
+      const trimmed = customRetentionInput.trim();
+      const payload = { retentionDays: trimmed === '' ? null : parseInt(trimmed, 10) };
+      const res = await api.patch(`/projects/${retentionModalProject.id}/retention`, payload);
+      const updated = res.data?.policy || null;
+      setRetentionPolicy(updated);
+      setCustomRetentionInput(updated?.customDays ? String(updated.customDays) : '');
+      setRetentionFeedback({ type: 'success', message: `Retention policy updated (${updated?.effectiveDays} days).` });
+      fetchProjects();
+    } catch (err) {
+      setRetentionFeedback({ type: 'error', message: err.message || 'Failed to update retention policy' });
+    } finally {
+      setSavingRetention(false);
+    }
+  };
+
+  const handleResetRetentionDefault = async () => {
+    if (!retentionModalProject) return;
+    setSavingRetention(true);
+    setRetentionFeedback(null);
+    try {
+      const res = await api.patch(`/projects/${retentionModalProject.id}/retention`, { retentionDays: null });
+      const updated = res.data?.policy || null;
+      setRetentionPolicy(updated);
+      setCustomRetentionInput('');
+      setRetentionFeedback({ type: 'success', message: `Reset to plan default (${updated?.effectiveDays} days).` });
+      fetchProjects();
+    } catch (err) {
+      setRetentionFeedback({ type: 'error', message: err.message || 'Could not reset retention window' });
+    } finally {
+      setSavingRetention(false);
+    }
+  };
+
+  const handlePurgeProjectNow = async () => {
+    if (!retentionModalProject) return;
+    setPurgingProject(true);
+    setRetentionFeedback(null);
+    try {
+      const res = await api.post(`/projects/${retentionModalProject.id}/retention/purge`, {});
+      const purgeRes = res.data?.purge;
+      setRetentionFeedback({
+        type: 'success',
+        message: `Purged ${purgeRes?.incidentsPurged || 0} expired incident(s) and ${purgeRes?.testRunsPurged || 0} test run(s).`,
+      });
+      await openRetentionModal(retentionModalProject);
+      fetchProjects();
+    } catch (err) {
+      setRetentionFeedback({ type: 'error', message: err.message || 'Purge execution failed' });
+    } finally {
+      setPurgingProject(false);
+    }
+  };
+
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
       {/* Top Header */}
@@ -480,6 +567,15 @@ export default function Projects() {
                       <span>Audit Logs</span>
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => openRetentionModal(proj)}
+                    className="flex items-center space-x-1 text-xs text-emerald-400 hover:text-emerald-300 font-medium transition-colors cursor-pointer"
+                    title="Configure telemetry retention & manual purge"
+                  >
+                    <Database className="w-3.5 h-3.5" />
+                    <span>{proj.effective_retention_days || 7}d</span>
+                  </button>
                 </div>
               </div>
 
@@ -1122,9 +1218,9 @@ export default function Projects() {
                 </div>
               ) : (
                 auditLogs.map((log) => {
-                  const isDestructive = ['API_KEY_ROTATED', 'MEMBER_REMOVED', 'INCIDENT_DELETED', 'PROJECT_DELETED'].includes(log.action);
+                  const isDestructive = ['API_KEY_ROTATED', 'MEMBER_REMOVED', 'INCIDENT_DELETED', 'PROJECT_DELETED', 'TELEMETRY_PURGED'].includes(log.action);
                   const isSuccess = ['PR_CREATED', 'INCIDENT_STATUS_CHANGED'].includes(log.action);
-                  const isMembership = ['MEMBER_INVITED', 'MEMBER_ROLE_CHANGED', 'INVITATION_REVOKED'].includes(log.action);
+                  const isMembership = ['MEMBER_INVITED', 'MEMBER_ROLE_CHANGED', 'INVITATION_REVOKED', 'RETENTION_POLICY_UPDATED'].includes(log.action);
                   const isExpanded = expandedLogId === log.id;
 
                   return (
@@ -1237,6 +1333,169 @@ export default function Projects() {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Telemetry Retention & Purge Policy */}
+      {retentionModalProject && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-surface border border-border rounded-xl p-6 max-w-lg w-full shadow-2xl space-y-5">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-4">
+              <div className="flex items-center space-x-3">
+                <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+                  <Database className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-white">Telemetry Retention Policy</h3>
+                  <p className="text-xs text-zinc-400">{retentionModalProject.name}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetentionModalProject(null)}
+                className="p-1.5 rounded-lg hover:bg-surface-elevated text-zinc-400 hover:text-white transition-colors"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {retentionFeedback && (
+              <div className={`p-3 rounded-lg text-xs flex items-center space-x-2 ${
+                retentionFeedback.type === 'success'
+                  ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
+                  : 'bg-red-500/10 border border-red-500/30 text-red-400'
+              }`}>
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{retentionFeedback.message}</span>
+              </div>
+            )}
+
+            {retentionLoading || !retentionPolicy ? (
+              <div className="py-10 text-center text-xs text-zinc-400 flex flex-col items-center space-y-2">
+                <RefreshCw className="w-5 h-5 animate-spin text-emerald-400" />
+                <span>Loading retention policy...</span>
+              </div>
+            ) : (
+              <div className="space-y-5 text-xs">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div className="p-3 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Effective TTL</span>
+                    <span className="font-mono font-bold text-white">{retentionPolicy.effectiveDays} Days</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Plan Limit</span>
+                    <span className="font-mono font-bold text-blue-400">
+                      {retentionPolicy.planMaxDays}d ({retentionPolicy.planTier})
+                    </span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Stored Bugs</span>
+                    <span className="font-mono font-bold text-zinc-200">{retentionPolicy.totalIncidents}</span>
+                  </div>
+                  <div className="p-3 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Due for Purge</span>
+                    <span className={`font-mono font-bold ${retentionPolicy.expiredIncidentsCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {retentionPolicy.expiredIncidentsCount}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="p-3 bg-surface-elevated/40 border border-border-subtle rounded-lg space-y-1 text-[11px] text-zinc-400">
+                  <div className="flex justify-between">
+                    <span>Retention Basis:</span>
+                    <span className="font-mono text-zinc-200">Last Activity (Inactivity Window)</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Current Cutoff Date:</span>
+                    <span className="font-mono text-zinc-200">{new Date(retentionPolicy.cutoffAt).toLocaleString()}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Last Purge Executed:</span>
+                    <span className="font-mono text-zinc-200">
+                      {retentionPolicy.lastPurgeAt ? new Date(retentionPolicy.lastPurgeAt).toLocaleString() : 'Never'}
+                    </span>
+                  </div>
+                </div>
+
+                {['OWNER', 'ADMIN'].includes(retentionModalProject.user_role) ? (
+                  <>
+                    <form onSubmit={handleSaveRetention} className="space-y-3 border-t border-border-subtle pt-4">
+                      <div>
+                        <label className="block text-xs font-medium text-zinc-300 mb-1">
+                          Custom Retention Window (1 – {retentionPolicy.planMaxDays} days)
+                        </label>
+                        <div className="flex items-center space-x-2">
+                          <input
+                            type="number"
+                            min="1"
+                            max={retentionPolicy.planMaxDays}
+                            placeholder={`Plan default (${retentionPolicy.planMaxDays} days)`}
+                            value={customRetentionInput}
+                            onChange={(e) => setCustomRetentionInput(e.target.value)}
+                            className="flex-1 px-3 py-1.5 bg-background border border-border rounded-lg text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-emerald-500 font-mono"
+                          />
+                          <button
+                            type="submit"
+                            disabled={savingRetention}
+                            className="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors disabled:opacity-50"
+                          >
+                            {savingRetention ? 'Saving...' : 'Apply'}
+                          </button>
+                          {retentionPolicy.isCustom && (
+                            <button
+                              type="button"
+                              onClick={handleResetRetentionDefault}
+                              disabled={savingRetention}
+                              className="px-2.5 py-1.5 rounded-lg bg-surface-elevated hover:bg-zinc-700 border border-border text-xs text-zinc-300"
+                            >
+                              Default
+                            </button>
+                          )}
+                        </div>
+                        <span className="text-[10px] text-zinc-500 block mt-1">
+                          Lower windows enforce stricter GDPR/privacy purging while staying capped at your plan entitlement.
+                        </span>
+                      </div>
+                    </form>
+
+                    <div className="flex items-center justify-between pt-3 border-t border-border-subtle">
+                      <button
+                        type="button"
+                        onClick={handlePurgeProjectNow}
+                        disabled={purgingProject}
+                        className="px-3.5 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-xs font-semibold flex items-center space-x-1.5 transition-colors disabled:opacity-50"
+                      >
+                        {purgingProject ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{purgingProject ? 'Purging...' : `Purge Expired (${retentionPolicy.expiredIncidentsCount})`}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setRetentionModalProject(null)}
+                        className="px-4 py-1.5 rounded-lg border border-border bg-surface-elevated text-xs font-semibold text-zinc-300 hover:text-white"
+                      >
+                        Close
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex justify-end pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setRetentionModalProject(null)}
+                      className="px-4 py-1.5 rounded-lg border border-border bg-surface-elevated text-xs font-semibold text-zinc-300 hover:text-white"
+                    >
+                      Close
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

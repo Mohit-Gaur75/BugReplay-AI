@@ -68,10 +68,12 @@ All incoming telemetry passes through a secondary server-side sanitizer before p
 
 ## 6. Telemetry Retention & Data Lifecycle
 
-| Plan Tier | Retention Period | Purge Mechanism |
+| Plan Tier | Max Retention Period | Purge Mechanism |
 | :--- | :--- | :--- |
-| **FREE** | 7 Days | Automated rolling purge |
-| **PRO** | 30 Days | Automated rolling purge |
-| **TEAM** | 90 Days | Automated rolling purge |
+| **FREE** | 7 Days | Automated background purge worker (`retentionWorker.js`) + per-project overrides |
+| **PRO** | 30 Days | Automated background purge worker (`retentionWorker.js`) + per-project overrides |
+| **TEAM** | 90 Days | Automated background purge worker (`retentionWorker.js`) + per-project overrides |
 
-Users can trigger immediate permanent deletion of an incident or an entire project at any time via the API or dashboard.
+- Expiration evaluates `COALESCE(last_seen_at, created_at)` so actively recurring bugs remain debuggable while stale incidents are purged automatically along with cascaded `test_runs` and related synthesis `jobs`.
+- Project `OWNER` / `ADMIN` roles may configure a stricter custom per-project TTL (`1` day up to plan max) and trigger on-demand purges via `PATCH /api/v1/projects/:id/retention` and `POST /api/v1/projects/:id/retention/purge` (logged in `audit_logs` as `RETENTION_POLICY_UPDATED` and `TELEMETRY_PURGED`).
+- Users can trigger immediate permanent deletion of an incident or an entire project at any time via the API or dashboard.

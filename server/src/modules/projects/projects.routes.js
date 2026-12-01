@@ -27,4 +27,9 @@ router.get('/:id/audit-logs', ProjectsController.getAuditLogs);
 router.get('/:id/audit-logs/export', ProjectsController.exportAuditLogs);
 router.get('/:id/audit-logs/actions', ProjectsController.getAuditActions);
 
+// Automated Telemetry Retention & Purge Controls
+router.get('/:id/retention', ProjectsController.getRetentionPolicy);
+router.patch('/:id/retention', ProjectsController.updateRetentionPolicy);
+router.post('/:id/retention/purge', ProjectsController.purgeTelemetry);
+
 export default router;

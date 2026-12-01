@@ -308,6 +308,19 @@ const migrationsList = [
         db.exec(`ALTER TABLE incidents ADD COLUMN device_health_json TEXT DEFAULT NULL;`);
       }
     }
+  },
+  {
+    name: '009_telemetry_retention',
+    up: (db) => {
+      const projCols = db.prepare("PRAGMA table_info('projects')").all().map((c) => c.name);
+      if (!projCols.includes('retention_days')) {
+        db.exec(`ALTER TABLE projects ADD COLUMN retention_days INTEGER DEFAULT NULL;`);
+      }
+      if (!projCols.includes('retention_last_purge_at')) {
+        db.exec(`ALTER TABLE projects ADD COLUMN retention_last_purge_at DATETIME DEFAULT NULL;`);
+      }
+      db.exec(`CREATE INDEX IF NOT EXISTS idx_incidents_project_last_seen ON incidents(project_id, last_seen_at, created_at);`);
+    }
   }
 ];
 

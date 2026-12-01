@@ -4,6 +4,7 @@ import { generateApiKey, hashApiKey } from '../../utils/crypto.js';
 import { WebhookNotifier } from '../../services/webhookNotifier.js';
 import { ROLES, ROLE_RANKS, getProjectRole } from '../../middleware/rbac.js';
 import { AuditService, AUDIT_ACTIONS } from '../../services/audit.service.js';
+import { resolveEffectiveRetention } from '../../services/retention.service.js';
 
 const PLAN_PROJECT_LIMITS = {
   FREE: 1,
@@ -85,12 +86,16 @@ export class ProjectsService {
         p.webhook_url,
         p.github_repo,
         CASE WHEN p.github_token IS NOT NULL THEN 1 ELSE 0 END as has_github_token,
+        p.retention_days,
+        p.retention_last_purge_at,
+        owner.plan_tier as owner_plan_tier,
         p.created_at,
         COALESCE(pm.role, CASE WHEN p.user_id = ? THEN 'OWNER' ELSE 'MEMBER' END) as user_role,
         (SELECT COUNT(*) FROM project_members WHERE project_id = p.id) as member_count,
         COUNT(DISTINCT i.id) as incident_count,
         COALESCE(u.incident_count, 0) as monthly_usage
       FROM projects p
+      JOIN users owner ON owner.id = p.user_id
       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
       LEFT JOIN incidents i ON i.project_id = p.id
       LEFT JOIN usage_records u ON u.project_id = p.id AND u.billing_period = ?
@@ -99,7 +104,14 @@ export class ProjectsService {
       ORDER BY p.created_at DESC
     `).all(userId, userId, currentPeriod, userId, userId);
 
-    return rows;
+    return rows.map((row) => {
+      const retention = resolveEffectiveRetention(row.owner_plan_tier, row.retention_days);
+      return {
+        ...row,
+        effective_retention_days: retention.effectiveDays,
+        plan_max_retention_days: retention.planMaxDays,
+      };
+    });
   }
 
   static getProjectById(userId, projectId) {
@@ -115,12 +127,16 @@ export class ProjectsService {
         p.webhook_url,
         p.github_repo,
         CASE WHEN p.github_token IS NOT NULL THEN 1 ELSE 0 END as has_github_token,
+        p.retention_days,
+        p.retention_last_purge_at,
+        owner.plan_tier as owner_plan_tier,
         p.created_at,
         COALESCE(pm.role, CASE WHEN p.user_id = ? THEN 'OWNER' ELSE 'MEMBER' END) as user_role,
         (SELECT COUNT(*) FROM project_members WHERE project_id = p.id) as member_count,
         COUNT(DISTINCT i.id) as incident_count,
         COALESCE(u.incident_count, 0) as monthly_usage
       FROM projects p
+      JOIN users owner ON owner.id = p.user_id
       LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
       LEFT JOIN incidents i ON i.project_id = p.id
       LEFT JOIN usage_records u ON u.project_id = p.id AND u.billing_period = ?
@@ -136,7 +152,12 @@ export class ProjectsService {
       throw error;
     }
 
-    return project;
+    const retention = resolveEffectiveRetention(project.owner_plan_tier, project.retention_days);
+    return {
+      ...project,
+      effective_retention_days: retention.effectiveDays,
+      plan_max_retention_days: retention.planMaxDays,
+    };
   }
 
   static updateProject(userId, projectId, { name, allowed_domains, webhook_url, github_repo, github_token }) {

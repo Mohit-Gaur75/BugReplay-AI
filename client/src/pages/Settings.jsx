@@ -10,7 +10,10 @@ import {
   Activity, 
   CheckCircle2, 
   AlertCircle,
-  Code2
+  Code2,
+  Trash2,
+  RefreshCw,
+  Database
 } from 'lucide-react';
 
 export default function Settings({ onGoToBilling }) {
@@ -23,6 +26,25 @@ export default function Settings({ onGoToBilling }) {
 
   const [auditLogs, setAuditLogs] = useState([]);
   const [logsLoading, setLogsLoading] = useState(true);
+
+  // Retention lifecycle state
+  const [retentionInfo, setRetentionInfo] = useState(null);
+  const [workerInfo, setWorkerInfo] = useState(null);
+  const [retentionLoading, setRetentionLoading] = useState(true);
+  const [purging, setPurging] = useState(false);
+  const [purgeFeedback, setPurgeFeedback] = useState(null);
+
+  const loadRetentionStatus = async () => {
+    try {
+      const res = await api.get('/billing/retention');
+      setRetentionInfo(res.data?.retention || null);
+      setWorkerInfo(res.data?.worker || null);
+    } catch (e) {
+      console.warn('Could not load retention status:', e);
+    } finally {
+      setRetentionLoading(false);
+    }
+  };
 
   useEffect(() => {
     async function loadAuditLogs() {
@@ -37,7 +59,28 @@ export default function Settings({ onGoToBilling }) {
     }
 
     loadAuditLogs();
+    loadRetentionStatus();
   }, []);
+
+  const handleManualAccountPurge = async () => {
+    setPurging(true);
+    setPurgeFeedback(null);
+    try {
+      const res = await api.post('/billing/retention/purge', {});
+      const purgeRes = res.data?.purge;
+      setPurgeFeedback({
+        type: 'success',
+        message: `Sweep completed: ${purgeRes?.incidentsPurged || 0} expired incident(s) purged across ${purgeRes?.projectsScanned || 0} managed project(s).`,
+      });
+      await loadRetentionStatus();
+      const logsRes = await api.get('/auth/audit-logs');
+      setAuditLogs(logsRes.data?.audit_logs || []);
+    } catch (err) {
+      setPurgeFeedback({ type: 'error', message: err.message || 'Purge sweep failed' });
+    } finally {
+      setPurging(false);
+    }
+  };
 
   const handlePasswordChange = async (e) => {
     e.preventDefault();
@@ -226,10 +269,96 @@ export default function Settings({ onGoToBilling }) {
               <div className="flex justify-between">
                 <span className="text-zinc-400">Telemetry Retention:</span>
                 <span className="font-mono text-zinc-300">
-                  {user?.plan_tier === 'FREE' ? '7 Days' : '30 Days'}
+                  {user?.plan_tier === 'FREE' ? '7 Days' : user?.plan_tier === 'PRO' ? '30 Days' : '90 Days'}
                 </span>
               </div>
             </div>
+          </div>
+
+          {/* Automated Telemetry Retention & Purge Worker Card */}
+          <div className="p-6 bg-surface border border-border rounded-xl space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-border">
+              <div className="flex items-center space-x-2">
+                <Database className="w-4 h-4 text-purple-400" />
+                <h3 className="text-sm font-semibold text-white">Telemetry Lifecycle & Purge Worker</h3>
+              </div>
+              <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${
+                workerInfo?.active
+                  ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                  : 'bg-zinc-800 text-zinc-400 border-zinc-700'
+              }`}>
+                {workerInfo?.active ? 'AUTO-PURGE ACTIVE' : 'WORKER STANDBY'}
+              </span>
+            </div>
+
+            {retentionLoading ? (
+              <div className="text-xs text-zinc-500 text-center py-3">Loading retention telemetry...</div>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="p-2.5 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Plan Window</span>
+                    <span className="font-mono font-bold text-white">
+                      {retentionInfo?.planMaxDays || (user?.plan_tier === 'FREE' ? 7 : user?.plan_tier === 'PRO' ? 30 : 90)} Days
+                    </span>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-background border border-border">
+                    <span className="text-[10px] text-zinc-500 block">Expired Queue</span>
+                    <span className={`font-mono font-bold ${(retentionInfo?.totalExpiredIncidents || 0) > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                      {retentionInfo?.totalExpiredIncidents || 0} incident(s)
+                    </span>
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-zinc-400 space-y-1">
+                  <div className="flex justify-between">
+                    <span>Active Stored Incidents:</span>
+                    <span className="font-mono text-zinc-200">{retentionInfo?.totalIncidents || 0}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Sweep Interval:</span>
+                    <span className="font-mono text-zinc-200">
+                      Every {Math.max(1, Math.round((workerInfo?.intervalMs || 3600000) / 60000))}m
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Last Global Sweep:</span>
+                    <span className="font-mono text-zinc-200">
+                      {workerInfo?.lastSweepAt ? new Date(workerInfo.lastSweepAt).toLocaleTimeString() : 'Scheduled'}
+                    </span>
+                  </div>
+                </div>
+
+                {purgeFeedback && (
+                  <div className={`p-2.5 rounded-lg text-[11px] flex items-center space-x-2 ${
+                    purgeFeedback.type === 'success'
+                      ? 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-300'
+                      : 'bg-red-500/10 border border-red-500/20 text-red-300'
+                  }`}>
+                    {purgeFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{purgeFeedback.message}</span>
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleManualAccountPurge}
+                  disabled={purging}
+                  className="w-full py-2 px-3 rounded-lg bg-surface-elevated hover:bg-zinc-800 border border-border text-xs font-semibold text-zinc-200 hover:text-white flex items-center justify-center space-x-1.5 transition-colors disabled:opacity-50"
+                >
+                  {purging ? (
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-purple-400" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5 text-purple-400" />
+                  )}
+                  <span>{purging ? 'Running Retention Sweep...' : 'Run Retention Purge Now'}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Security Audit Trail */}

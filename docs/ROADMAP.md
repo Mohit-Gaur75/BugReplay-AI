@@ -75,12 +75,19 @@ The current implementation encompasses:
 - [x] **Dashboard Micro-Badges:** Inline telemetry micro-pills in `Dashboard.jsx` table rows displaying connection speed (`4G`, `OFFLINE`), charging state (`⚡`), and device form factor (`Desktop`/`Mobile`).
 - [x] **102 Automated Tests Across Monorepo:** 100% test pass rate across all 5 workspace modules.
 
-### v1.9 — Breadcrumb Category Filtering, Real-Time Search & Relative Deltas (Current Release)
+### v1.9 — Breadcrumb Category Filtering, Real-Time Search & Relative Deltas (Released)
 - [x] **Category Filter Navigation Bar:** Interactive quick-filter pill bar with dynamic counter badges (`All`, `Clicks`, `Network`, `Console`, `Nav`, `Reports`) filtering telemetry items instantly.
 - [x] **Real-Time Timeline Keyword Search:** Search input field filtering across tags, DOM selectors, target elements, URLs, HTTP status codes, method types, and JSON request/response payloads.
 - [x] **Relative Elapsed Time Deltas (`+Δt`):** Visual latency badges displaying elapsed duration between consecutive breadcrumb events (`+12ms`, `+1.4s`) to isolate hangs and idle times.
 - [x] **Collapsible Request & Response Payload Inspector:** Expandable JSON payloads for network requests with 1-click cURL copying and syntax-styled preview.
 - [x] **Interactive Filter Reset & Empty State:** Graceful zero-match UI with one-click filter reset action restoring timeline view.
+
+### v1.10 — Automated Telemetry Retention & Purge Worker (Current Release)
+- [x] **Tier-Based Rolling Purge Engine (`RetentionService`):** Automatically enforces plan retention limits (`FREE`: 7 days, `PRO`: 30 days, `TEAM`: 90 days) based on last incident activity (`COALESCE(last_seen_at, created_at)`), cascading child `test_runs`, pruning associated background `jobs`, and cleaning aged expired invitations.
+- [x] **Schema Migration (`009_telemetry_retention`):** Adds per-project `retention_days` overrides (capped at owner plan entitlement) and `retention_last_purge_at` tracking, plus composite retention lookup index (`idx_incidents_project_last_seen`).
+- [x] **Background Sweep Scheduler (`retentionWorker.js`):** Runs periodic non-blocking purge sweeps configurable via `RETENTION_SWEEP_INTERVAL_MS` with clean graceful shutdown on `SIGINT`/`SIGTERM`, Prometheus metrics (`bugreplay_retention_*`), and `/health/ready` worker reporting.
+- [x] **Audit Trail & Real-Time SSE Sync:** Records `TELEMETRY_PURGED` and `RETENTION_POLICY_UPDATED` audit log entries and broadcasts `retention.purged` events to connected project teammates.
+- [x] **RBAC API & Dashboard Controls:** Exposes `GET/PATCH /api/v1/projects/:id/retention`, `POST /api/v1/projects/:id/retention/purge`, and `/api/v1/billing/retention*` endpoints alongside interactive retention policy modals in `Projects.jsx` and lifecycle controls in `Settings.jsx` (also fixing `TEAM` 90-day retention display).
 
 ---
 

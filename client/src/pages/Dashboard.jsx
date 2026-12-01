@@ -94,6 +94,10 @@ export default function Dashboard({ onSelectIncident, onGoToDemo, onGoToProjects
       eventSource.addEventListener('test_run.completed', () => {
         fetchIncidents();
       });
+
+      eventSource.addEventListener('retention.purged', () => {
+        fetchIncidents();
+      });
     } catch (e) {
       console.warn('Could not establish real-time SSE stream:', e);
     }

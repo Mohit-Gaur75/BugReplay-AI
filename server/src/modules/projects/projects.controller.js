@@ -1,6 +1,7 @@
 import { ProjectsService } from './projects.service.js';
 import { TeamsService } from './teams.service.js';
 import { AuditService } from '../../services/audit.service.js';
+import { RetentionService } from '../../services/retention.service.js';
 import { createProjectSchema, updateProjectSchema } from './projects.validation.js';
 import { successResponse } from '../../utils/response.js';
 
@@ -161,6 +162,43 @@ export class ProjectsController {
     try {
       const actions = AuditService.getDistinctActions(req.user.id, req.params.id);
       return successResponse(res, { actions }, 'Audit actions retrieved successfully', 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  // Telemetry Retention & Purge
+  static getRetentionPolicy(req, res, next) {
+    try {
+      const policy = RetentionService.getProjectPolicy(req.user.id, req.params.id);
+      return successResponse(res, { policy }, 'Retention policy retrieved successfully', 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static updateRetentionPolicy(req, res, next) {
+    try {
+      const retentionDays = req.body?.retentionDays ?? req.body?.retention_days ?? null;
+      const policy = RetentionService.updateProjectPolicy(req.user.id, req.params.id, { retentionDays }, req);
+      return successResponse(res, { policy }, 'Retention policy updated successfully', 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static purgeTelemetry(req, res, next) {
+    try {
+      const dryRun = Boolean(req.body?.dryRun || req.query?.dryRun === 'true');
+      const result = RetentionService.manualPurgeForProject(req.user.id, req.params.id, { dryRun, req });
+      return successResponse(
+        res,
+        { purge: result },
+        dryRun
+          ? `Dry run complete: ${result.incidentsPurged} incident(s) eligible for purge`
+          : `Purged ${result.incidentsPurged} expired incident(s)`,
+        200
+      );
     } catch (err) {
       next(err);
     }

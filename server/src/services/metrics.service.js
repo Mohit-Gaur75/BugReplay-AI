@@ -18,6 +18,9 @@ class MetricsService {
       HEURISTIC_GENERATED: 0,
     };
     this.activeSseClients = 0;
+    this.retentionSweepsTotal = 0;
+    this.retentionIncidentsPurgedTotal = 0;
+    this.retentionJobsPrunedTotal = 0;
   }
 
   recordHttpRequest(method, route, status, durationMs) {
@@ -51,6 +54,12 @@ class MetricsService {
 
   setSseClients(count) {
     this.activeSseClients = count;
+  }
+
+  recordRetentionPurge(incidentsPurged = 0, jobsPruned = 0) {
+    this.retentionSweepsTotal += 1;
+    this.retentionIncidentsPurgedTotal += Number(incidentsPurged) || 0;
+    this.retentionJobsPrunedTotal += Number(jobsPruned) || 0;
   }
 
   getPrometheusMetrics() {
@@ -112,7 +121,20 @@ class MetricsService {
     const stateVal = cb.state === 'CLOSED' ? 0 : cb.state === 'OPEN' ? 1 : 2;
     lines.push(`bugreplay_circuit_breaker_state{name="GeminiSynthesis",state="${cb.state}"} ${stateVal}`);
 
-    // 8. Queue Depth from SQLite
+    // 8. Telemetry Retention & Purge Counters
+    lines.push('# HELP bugreplay_retention_sweeps_total Total automated/manual telemetry retention sweeps.');
+    lines.push('# TYPE bugreplay_retention_sweeps_total counter');
+    lines.push(`bugreplay_retention_sweeps_total ${this.retentionSweepsTotal}`);
+
+    lines.push('# HELP bugreplay_retention_incidents_purged_total Total expired incidents purged by retention lifecycle.');
+    lines.push('# TYPE bugreplay_retention_incidents_purged_total counter');
+    lines.push(`bugreplay_retention_incidents_purged_total ${this.retentionIncidentsPurgedTotal}`);
+
+    lines.push('# HELP bugreplay_retention_jobs_pruned_total Total stale/orphaned synthesis jobs pruned by retention worker.');
+    lines.push('# TYPE bugreplay_retention_jobs_pruned_total counter');
+    lines.push(`bugreplay_retention_jobs_pruned_total ${this.retentionJobsPrunedTotal}`);
+
+    // 9. Queue Depth from SQLite
     try {
       const db = getDb();
       const queueRow = db.prepare("SELECT COUNT(*) as depth FROM jobs WHERE status = 'PENDING'").get();

@@ -3,6 +3,7 @@ import { env } from './config/env.js';
 import { initDb, closeDb } from './db/db.js';
 import { runMigrations } from './db/migrations.js';
 import { startWorker, stopWorker } from './jobs/worker.js';
+import { startRetentionWorker, stopRetentionWorker } from './jobs/retentionWorker.js';
 
 async function bootstrap() {
   try {
@@ -16,8 +17,9 @@ async function bootstrap() {
     runMigrations();
     console.log('✓ Migrations verified and up to date.');
 
-    // 3. Start Durable Background Job Worker
+    // 3. Start Durable Background Job Worker & Retention Purge Worker
     startWorker(2000);
+    startRetentionWorker(env.RETENTION_SWEEP_INTERVAL_MS);
 
     // 4. Create Express App & Start Server
     const app = createApp();
@@ -51,6 +53,7 @@ async function bootstrap() {
     const shutdown = (signal) => {
       console.log(`\nReceived ${signal}. Shutting down gracefully...`);
       stopWorker();
+      stopRetentionWorker();
       if (currentServer) {
         currentServer.close(() => {
           console.log('HTTP server closed.');

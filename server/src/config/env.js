@@ -18,6 +18,7 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(''),
   GEMINI_MODEL: z.string().default('gemini-2.0-flash'),
   CORS_ORIGIN: z.string().default('http://localhost:5173,http://localhost:5001,http://localhost:5000'),
+  RETENTION_SWEEP_INTERVAL_MS: z.coerce.number().int().min(60000).default(3600000),
 });
 
 const parsedEnv = envSchema.safeParse(process.env);

@@ -1,5 +1,8 @@
+import crypto from 'crypto';
 import { getDb } from '../../db/db.js';
 import { successResponse, errorResponse } from '../../utils/response.js';
+import { RetentionService } from '../../services/retention.service.js';
+import { getRetentionWorkerStatus } from '../../jobs/retentionWorker.js';
 
 const PLAN_LIMITS = {
   FREE: 50,
@@ -67,6 +70,33 @@ export class BillingController {
       upgradeTx();
 
       return successResponse(res, { plan_tier }, `Successfully switched plan to ${plan_tier} (Simulation)`, 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static getRetentionStatus(req, res, next) {
+    try {
+      const summary = RetentionService.getUserRetentionSummary(req.user.id);
+      const worker = getRetentionWorkerStatus();
+      return successResponse(res, { retention: summary, worker }, 'Telemetry retention status retrieved', 200);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  static runUserRetentionPurge(req, res, next) {
+    try {
+      const dryRun = Boolean(req.body?.dryRun || req.query?.dryRun === 'true');
+      const result = RetentionService.purgeUserManagedProjects(req.user.id, { dryRun, req });
+      return successResponse(
+        res,
+        { purge: result },
+        dryRun
+          ? `Dry run identified ${result.incidentsPurged} expired incident(s)`
+          : `Purged ${result.incidentsPurged} expired incident(s) across ${result.projectsScanned} project(s)`,
+        200
+      );
     } catch (err) {
       next(err);
     }

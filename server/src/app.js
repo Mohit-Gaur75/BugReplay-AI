@@ -12,6 +12,7 @@ import { requestIdMiddleware } from './middleware/requestId.js';
 import { generalLimiter, authLimiter, ingestLimiter } from './middleware/rateLimiter.js';
 import { metrics } from './services/metrics.service.js';
 import { geminiCircuitBreaker } from './services/circuitBreaker.js';
+import { getRetentionWorkerStatus } from './jobs/retentionWorker.js';
 import apiRouter from './routes/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -135,6 +136,7 @@ export function createApp() {
           pendingJobs: queueDepth,
           status: queueDepth > 1000 ? 'backlogged' : 'nominal',
         },
+        retentionWorker: getRetentionWorkerStatus(),
         circuitBreaker: cb,
         memory: process.memoryUsage(),
         uptime: process.uptime(),
